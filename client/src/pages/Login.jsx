@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { setToken } from "../auth.js";
 import { API } from "../config.js";
+import { useGoogleLogin } from "@react-oauth/google";
 
 function Logo() {
   return (
@@ -31,13 +32,15 @@ function EyeIcon({ hidden }) {
 }
 
 function SocialIcon({ provider }) {
-  if (provider === "GitHub") {
+  if (provider === "Email") {
     return (
-      <svg viewBox="0 0 24 24" className="size-5" fill="currentColor">
-        <path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.87c-2.78.6-3.37-1.18-3.37-1.18-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02A9.56 9.56 0 0 1 12 6.82c.85 0 1.71.11 2.51.34 1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.86V21c0 .27.18.58.69.48A10 10 0 0 0 12 2Z" />
+      <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <rect x="3" y="5" width="18" height="14" rx="2" />
+        <path d="m3 7 9 6 9-6" />
       </svg>
     );
   }
+
   return (
     <svg viewBox="0 0 24 24" className="size-5">
       <path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.4a4.6 4.6 0 0 1-2 3v2.6h3.3c1.9-1.8 2.9-4.4 2.9-7.5Z" />
@@ -121,6 +124,8 @@ export default function Login({ register = false }) {
   
   const navigate = useNavigate();
 
+  const gRef = useRef(null);
+
   const isRegister = register;
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState("");
@@ -131,6 +136,11 @@ export default function Login({ register = false }) {
   const [supportEmail, setSupportEmail] = useState("");
   const [supportMsg, setSupportMsg] = useState("");
   const [sending, setSending] = useState(false);
+  const [gWidth, setGWidth] = useState(300);
+
+  useEffect(() => {
+    if (gRef.current) setGWidth(Math.min(400, gRef.current.offsetWidth));
+  }, []);
 
   function submit(e) {
     e.preventDefault();
@@ -180,15 +190,42 @@ export default function Login({ register = false }) {
       .finally(() => setSending(false));
   }
 
+  const startGoogleLogin = useGoogleLogin({
+    flow: "auth-code",
+    onSuccess: async ({ code }) => {
+      try {
+        const response = await fetch(`${API}/api/auth/google`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XmlHttpRequest",
+          },
+          body: JSON.stringify({ code }),
+        });
+  
+        const data = await response.json();
+  
+        if (!response.ok || !data.token) {
+          throw new Error(data.message || "Google sign-in failed.");
+        }
+  
+        setToken(data.token, remember);
+        navigate("/");
+      } catch (error) {
+        alert(error.message);
+      }
+    },
+    onError: () => alert("Google sign-in failed. Please try again."),
+  });
   return (
-    <main className="min-h-screen bg-[#f1eef8] p-3 sm:p-6 lg:flex lg:items-center lg:justify-center lg:p-8">
-      <section className="mx-auto grid min-h-[560px] w-full max-w-[1240px] overflow-hidden rounded-[28px] bg-[#faf8ff] shadow-[0_28px_80px_rgba(35,15,39,0.14)] lg:h-[min(820px,calc(100vh-64px))] lg:grid-cols-[46%_54%]">
+    <main className="flex min-h-dvh items-center justify-center bg-[#f1eef8] p-3 sm:p-6 lg:px-8">
+      <section className="mx-auto grid min-h-[560px] w-full max-w-[1240px] overflow-hidden rounded-[28px] bg-[#faf8ff] shadow-[0_28px_80px_rgba(35,15,39,0.14)] lg:min-h-[min(860px,calc(100dvh-48px))] lg:grid-cols-[46%_54%]">
         {/* LEFT */}
-        <div className="flex min-h-full flex-col bg-[#faf8ff] px-6 py-7 sm:px-12 sm:py-9 lg:px-[clamp(48px,5vw,76px)]">
+        <div className="flex min-h-full flex-col bg-[#faf8ff] px-6 py-7 sm:px-12 sm:py-9 lg:px-[clamp(48px,5vw,76px)] lg:py-6">
           <Logo />
 
-          <div className="mx-auto flex w-full max-w-[430px] flex-1 flex-col justify-center py-10 sm:py-12">
-            <div className="mb-8">
+          <div className="mx-auto flex w-full max-w-[430px] flex-1 flex-col justify-center py-10 sm:py-12 lg:py-4">
+          <div className={`mb-6 ${isRegister ? "lg:mb-4" : ""}`}> 
               <p className="mb-2 text-[12px] font-bold uppercase tracking-[0.14em] text-[#7c3aed]">
                 {isRegister ? "Join the room" : "Welcome back"}
               </p>
@@ -206,7 +243,7 @@ export default function Login({ register = false }) {
               </p>
             </div>
 
-            <form onSubmit={submit} className="space-y-[18px]">
+            <form onSubmit={submit} className={`space-y-[18px] ${isRegister ? "lg:space-y-2.5" : ""}`}>
               {isRegister && (
                 <Field label="Name" placeholder="Your full name" value={name} onChange={(e) => setName(e.target.value)} />
               )}
@@ -261,10 +298,11 @@ export default function Login({ register = false }) {
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
-                {["Google", "GitHub"].map((provider) => (
+                {["Google", "Email"].map((provider) => (
                   <button
                     key={provider}
                     type="button"
+                    onClick={provider === "Google" ? () => startGoogleLogin() : undefined}
                     className="flex h-[48px] items-center justify-center gap-2.5 rounded-xl border border-[#e4dff0] bg-white text-[13px] font-semibold text-[#1a1023] transition hover:border-[#c8bce0] hover:bg-[#f7f3ff]"
                   >
                     <SocialIcon provider={provider} />
