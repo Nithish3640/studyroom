@@ -118,14 +118,19 @@ function TaskBoard() {
 }
 
 export default function Login({ register = false }) {
+  
+  const navigate = useNavigate();
+
   const isRegister = register;
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(false);
-
-  const navigate = useNavigate();
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [supportEmail, setSupportEmail] = useState("");
+  const [supportMsg, setSupportMsg] = useState("");
+  const [sending, setSending] = useState(false);
 
   function submit(e) {
     e.preventDefault();
@@ -151,6 +156,28 @@ export default function Login({ register = false }) {
           alert(data.message || "Something went wrong");
         }
       });
+  }
+
+  function sendSupport(e) {
+    e.preventDefault();
+    setSending(true);
+  
+    fetch(`${API}/api/support`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: supportEmail, message: supportMsg }),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.ok) {
+          alert("Message sent. Thank you!");
+          setSupportOpen(false);
+          setSupportMsg("");
+        } else {
+          alert(data.message || "Could not send");
+        }
+      })
+      .finally(() => setSending(false));
   }
 
   return (
@@ -261,6 +288,7 @@ export default function Login({ register = false }) {
           <div className="relative z-10 flex justify-end">
             <button
               type="button"
+              onClick={() => setSupportOpen(true)}
               className="flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold backdrop-blur-md transition hover:bg-white/15"
             >
               <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -281,6 +309,52 @@ export default function Login({ register = false }) {
           </div>
         </aside>
       </section>
+
+      {supportOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setSupportOpen(false)}
+        >
+          <form
+            onSubmit={sendSupport}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h3 className="text-xl font-bold text-[#1a1023]">Contact support</h3>
+            <input
+              type="email"
+              placeholder="Your email (optional)"
+              value={supportEmail}
+              onChange={(e) => setSupportEmail(e.target.value)}
+              className="h-11 w-full rounded-xl border border-[#e4dff0] px-4 text-sm outline-none focus:border-[#7c3aed] focus:ring-4 focus:ring-[#7c3aed]/15"
+            />
+            <textarea
+              required
+              rows={4}
+              placeholder="How can we help?"
+              value={supportMsg}
+              onChange={(e) => setSupportMsg(e.target.value)}
+              className="w-full resize-none rounded-xl border border-[#e4dff0] p-4 text-sm outline-none focus:border-[#7c3aed] focus:ring-4 focus:ring-[#7c3aed]/15"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSupportOpen(false)}
+                className="rounded-full px-4 py-2 text-sm font-semibold text-[#786f7c] hover:bg-[#f1eaff]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={sending}
+                className="rounded-full bg-gradient-to-r from-[#7c3aed] to-[#f472b6] px-5 py-2 text-sm font-bold text-white disabled:opacity-60"
+              >
+                {sending ? "Sending..." : "Send"}
+              </button>
+            </div>
+          </form>
+          </div>
+      )}
     </main>
   );
 }
