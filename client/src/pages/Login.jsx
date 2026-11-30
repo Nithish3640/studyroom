@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { setToken } from "../auth.js";
 import { API } from "../config.js";
@@ -124,8 +124,6 @@ export default function Login({ register = false }) {
   
   const navigate = useNavigate();
 
-  const gRef = useRef(null);
-
   const isRegister = register;
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState("");
@@ -136,41 +134,57 @@ export default function Login({ register = false }) {
   const [supportEmail, setSupportEmail] = useState("");
   const [supportMsg, setSupportMsg] = useState("");
   const [sending, setSending] = useState(false);
-  const [gWidth, setGWidth] = useState(300);
   const [emailCodeOpen, setEmailCodeOpen] = useState(false);
   const [sentTo, setSentTo] = useState("");
   const [emailCode, setEmailCode] = useState("");
   const [emailCodeBusy, setEmailCodeBusy] = useState(false);
   const [emailCodeError, setEmailCodeError] = useState("");
+  const [isReset, setIsReset] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [resetNotice, setResetNotice] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    if (gRef.current) setGWidth(Math.min(400, gRef.current.offsetWidth));
-  }, []);
-
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault();
-    
+    if (submitting) return;
+  
     if (isRegister && password.length < 6) {
-        alert("Password must be at least 6 characters");
+      alert("Password must be at least 6 characters");
+      return;
+    }
+  
+    setSubmitting(true);
+  
+    try {
+      const endpoint = isRegister ? "register" : "login";
+      const body = isRegister ? { name, email, password } : { email, password };
+  
+      const response = await fetch(`${API}/api/auth/${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+  
+      const data = await response.json().catch(() => null);
+  
+      if (!response.ok) {
+        alert(data?.message || "The server could not complete your request.");
         return;
       }
-
-    fetch(`${API}/api/auth/${isRegister ? "register" : "login"}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(isRegister ? { name, email, password } : { email, password }),
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (isRegister && data._id) {
-          navigate("/login");
-        } else if (data.token) {
-          setToken(data.token, remember);
-          navigate("/");
-        } else {
-          alert(data.message || "Something went wrong");
-        }
-      });
+  
+      if (isRegister && data?._id) {
+        navigate("/login");
+      } else if (data?.token) {
+        setToken(data.token, remember);
+        navigate("/");
+      } else {
+        alert("Unexpected response from the server.");
+      }
+    } catch {
+      alert("Could not reach the server. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   function sendSupport(e) {
@@ -227,24 +241,38 @@ export default function Login({ register = false }) {
     e.preventDefault();
     if (emailCodeBusy) return;
   
-    setEmailCodeBusy(true);
     setEmailCodeError("");
+  
+    if (isReset && sentTo && newPassword.length < 6) {
+      setEmailCodeError("Password must be at least 6 characters.");
+      return;
+    }
+  
+    setEmailCodeBusy(true);
   
     try {
       const address = sentTo || email.trim();
-      const action = sentTo ? "verify" : "send";
+      const path = isReset
+        ? (sentTo ? "reset" : "forgot")
+        : (sentTo ? "email/verify" : "email/send");
   
-      const response = await fetch(`${API}/api/auth/email/${action}`, {
+      const body = { email: address };
+  
+      if (sentTo) {
+        body.code = emailCode.trim();
+        if (isReset) body.password = newPassword;
+      }
+  
+      const response = await fetch(`${API}/api/auth/${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          sentTo ? { email: address, code: emailCode.trim() } : { email: address },
-        ),
+        body: JSON.stringify(body),
       });
   
       const data = await response.json();
+  
       if (!response.ok) {
-        throw new Error(data.message || "Could not complete email sign-in.");
+        throw new Error(data.message || "Could not complete the request.");
       }
   
       if (!sentTo) {
@@ -252,7 +280,17 @@ export default function Login({ register = false }) {
         return;
       }
   
-      if (!data.token) throw new Error("The server did not return a login token.");
+      if (isReset) {
+        setPassword("");
+        closeEmailCode();
+        setResetNotice("Password reset. Sign in with your new password.");
+        return;
+      }
+  
+      if (!data.token) {
+        throw new Error("The server did not return a login token.");
+      }
+  
       setToken(data.token, remember);
       navigate("/");
     } catch (error) {
@@ -260,6 +298,15 @@ export default function Login({ register = false }) {
     } finally {
       setEmailCodeBusy(false);
     }
+  }
+
+  function closeEmailCode() {
+    setEmailCodeOpen(false);
+    setSentTo("");
+    setEmailCode("");
+    setEmailCodeError("");
+    setNewPassword("");
+    setIsReset(false);
   }
 
   return (
@@ -287,6 +334,12 @@ export default function Login({ register = false }) {
                 </Link>
               </p>
             </div>
+
+            {resetNotice && (
+              <p role="status" className="mb-3 text-sm text-[#6d28d9]">
+                {resetNotice}
+              </p>
+            )}
 
             <form onSubmit={submit} className={`space-y-[18px] ${isRegister ? "lg:space-y-2.5" : ""}`}>
               {isRegister && (
@@ -323,17 +376,26 @@ export default function Login({ register = false }) {
                   Remember me
                 </label>
                 {!isRegister && (
-                  <a href="#" className="font-semibold text-[#7c3aed] transition hover:underline">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetNotice("");
+                      setIsReset(true);
+                      setEmailCodeOpen(true);
+                    }}
+                    className="font-semibold text-[#7c3aed] transition hover:underline"
+                  >
                     Forgot password?
-                  </a>
+                  </button>
                 )}
               </div>
 
               <button
                 type="submit"
+                disabled={submitting}
                 className="h-[52px] w-full rounded-full bg-gradient-to-r from-[#7c3aed] to-[#f472b6] text-sm font-bold text-white shadow-[0_12px_28px_rgba(124,58,237,0.3)] transition hover:-translate-y-0.5 hover:shadow-[0_15px_32px_rgba(124,58,237,0.38)] active:translate-y-0"
               >
-                {isRegister ? "Create account" : "Sign in"}
+                {submitting ? "Please wait…" : isRegister ? "Create account" : "Sign in"}
               </button>
 
               <div className="flex items-center gap-3 py-0.5 text-[12px] text-[#99a39e]">
@@ -396,25 +458,30 @@ export default function Login({ register = false }) {
       {emailCodeOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
+            onSubmit={submitEmailCode}
             role="dialog"
             aria-modal="true"
             aria-labelledby="email-code-title"
-            onSubmit={submitEmailCode}
-            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
+            className="max-h-[calc(100dvh-2rem)] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
           >
             <h2 id="email-code-title" className="text-xl font-bold text-[#1a1023]">
-              Continue with Email
+              {isReset ? "Reset password" : "Continue with Email"}
             </h2>
+
             <p className="text-sm text-[#786f7c]">
               {sentTo
-                ? `Enter the six-digit code sent to ${sentTo}.`
-                : "Enter your email to get a six-digit sign-in code."}
+                ? isReset
+                  ? "If an account exists for this email, you'll receive a reset code."
+                  : `Enter the six-digit code sent to ${sentTo}.`
+                : isReset
+                  ? "Enter the email address you use for StudyRoom."
+                  : "Enter your email to get a six-digit sign-in code."}
             </p>
 
             {sentTo ? (
               <Field
                 key="code"
-                label="Sign-in code"
+                label={isReset ? "Reset code" : "Sign-in code"}
                 placeholder="Six-digit code"
                 value={emailCode}
                 onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -430,20 +497,27 @@ export default function Login({ register = false }) {
               />
             )}
 
+            {isReset && sentTo && (
+              <Field
+                label="New password"
+                type="password"
+                placeholder="At least 6 characters"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+            )}
+
             {emailCodeError && (
-              <p role="alert" className="text-sm text-red-600">{emailCodeError}</p>
+              <p role="alert" className="text-sm text-red-600">
+                {emailCodeError}
+              </p>
             )}
 
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 disabled={emailCodeBusy}
-                onClick={() => {
-                  setEmailCodeOpen(false);
-                  setSentTo("");
-                  setEmailCode("");
-                  setEmailCodeError("");
-                }}
+                onClick={closeEmailCode}
                 className="rounded-full px-4 py-2 text-sm font-semibold text-[#7c3aed]"
               >
                 Cancel
@@ -451,16 +525,21 @@ export default function Login({ register = false }) {
 
               <button
                 type="submit"
-                disabled={emailCodeBusy || (sentTo && emailCode.length !== 6)}
+                disabled={emailCodeBusy || (Boolean(sentTo) && emailCode.length !== 6)}
                 className="rounded-full bg-gradient-to-r from-[#7c3aed] to-[#f472b6] px-5 py-2 text-sm font-bold text-white disabled:opacity-60"
               >
-                {emailCodeBusy ? "Please wait…" : sentTo ? "Verify & sign in" : "Send code"}
+                {emailCodeBusy
+                  ? "Please wait…"
+                  : !sentTo
+                    ? "Send code"
+                    : isReset
+                      ? "Reset password"
+                      : "Verify & sign in"}
               </button>
             </div>
           </form>
         </div>
       )}
-
       {supportOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
