@@ -41,4 +41,81 @@ router.post("/join", protect, async (req, res) => {
     res.json(room);
 });
 
+router.patch("/:roomId/name", protect, async (req, res) => {
+  const { roomId } = req.params;
+  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+
+  if (!/^[a-f\d]{24}$/i.test(roomId)) {
+    return res.status(400).json({ message: "Invalid room ID" });
+  }
+
+  if (!name) {
+    return res.status(400).json({ message: "Room name is required" });
+  }
+
+  try {
+    const room = await Room.findOneAndUpdate(
+      {
+        _id: roomId,
+        $or: [
+          { owner: req.userId },
+          { members: req.userId, admins: req.userId },
+        ],
+      },
+      { $set: { name } },
+      { new: true },
+    );
+
+    if (!room) {
+      return res.status(404).json({ message: "Room not found or rename not allowed" });
+    }
+
+    return res.json(room);
+  } catch (error) {
+    console.error("Rename room error:", error.message);
+    return res.status(500).json({ message: "Could not rename room" });
+  }
+});
+
+router.patch("/:roomId/members/:userId/role", protect, async (req, res) => {
+  const { roomId, userId } = req.params;
+  const role = req.body?.role;
+  const isObjectId = (value) => /^[a-f\d]{24}$/i.test(value);
+
+  if (!isObjectId(roomId) || !isObjectId(userId)) {
+    return res.status(400).json({ message: "Invalid room or user ID" });
+  }
+
+  if (role !== "admin" && role !== "member") {
+    return res.status(400).json({ message: "Role must be admin or member" });
+  }
+
+  if (userId.toLowerCase() === String(req.userId).toLowerCase()) {
+    return res.status(400).json({ message: "You cannot change your own role" });
+  }
+
+  try {
+    const update = role === "admin"
+      ? { $addToSet: { admins: userId } }
+      : { $pull: { admins: userId } };
+
+    const room = await Room.findOneAndUpdate(
+      { _id: roomId, owner: req.userId, members: userId },
+      update,
+      { new: true },
+    );
+
+    if (!room) {
+      return res.status(404).json({
+        message: "Room or member not found, or role change not allowed",
+      });
+    }
+
+    return res.json(room);
+  } catch (error) {
+    console.error("Change room role error:", error.message);
+    return res.status(500).json({ message: "Could not change member role" });
+  }
+});
+
 export default router;
