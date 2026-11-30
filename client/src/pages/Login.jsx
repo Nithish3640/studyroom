@@ -137,6 +137,11 @@ export default function Login({ register = false }) {
   const [supportMsg, setSupportMsg] = useState("");
   const [sending, setSending] = useState(false);
   const [gWidth, setGWidth] = useState(300);
+  const [emailCodeOpen, setEmailCodeOpen] = useState(false);
+  const [sentTo, setSentTo] = useState("");
+  const [emailCode, setEmailCode] = useState("");
+  const [emailCodeBusy, setEmailCodeBusy] = useState(false);
+  const [emailCodeError, setEmailCodeError] = useState("");
 
   useEffect(() => {
     if (gRef.current) setGWidth(Math.min(400, gRef.current.offsetWidth));
@@ -217,6 +222,46 @@ export default function Login({ register = false }) {
     },
     onError: () => alert("Google sign-in failed. Please try again."),
   });
+
+  async function submitEmailCode(e) {
+    e.preventDefault();
+    if (emailCodeBusy) return;
+  
+    setEmailCodeBusy(true);
+    setEmailCodeError("");
+  
+    try {
+      const address = sentTo || email.trim();
+      const action = sentTo ? "verify" : "send";
+  
+      const response = await fetch(`${API}/api/auth/email/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          sentTo ? { email: address, code: emailCode.trim() } : { email: address },
+        ),
+      });
+  
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.message || "Could not complete email sign-in.");
+      }
+  
+      if (!sentTo) {
+        setSentTo(address);
+        return;
+      }
+  
+      if (!data.token) throw new Error("The server did not return a login token.");
+      setToken(data.token, remember);
+      navigate("/");
+    } catch (error) {
+      setEmailCodeError(error.message);
+    } finally {
+      setEmailCodeBusy(false);
+    }
+  }
+
   return (
     <main className="flex min-h-dvh items-center justify-center bg-[#f1eef8] p-3 sm:p-6 lg:px-8">
       <section className="mx-auto grid min-h-[560px] w-full max-w-[1240px] overflow-hidden rounded-[28px] bg-[#faf8ff] shadow-[0_28px_80px_rgba(35,15,39,0.14)] lg:min-h-[min(860px,calc(100dvh-48px))] lg:grid-cols-[46%_54%]">
@@ -302,7 +347,7 @@ export default function Login({ register = false }) {
                   <button
                     key={provider}
                     type="button"
-                    onClick={provider === "Google" ? () => startGoogleLogin() : undefined}
+                    onClick={provider === "Google" ? () => startGoogleLogin() : () => setEmailCodeOpen(true)}
                     className="flex h-[48px] items-center justify-center gap-2.5 rounded-xl border border-[#e4dff0] bg-white text-[13px] font-semibold text-[#1a1023] transition hover:border-[#c8bce0] hover:bg-[#f7f3ff]"
                   >
                     <SocialIcon provider={provider} />
@@ -347,6 +392,74 @@ export default function Login({ register = false }) {
           </div>
         </aside>
       </section>
+
+      {emailCodeOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="email-code-title"
+            onSubmit={submitEmailCode}
+            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h2 id="email-code-title" className="text-xl font-bold text-[#1a1023]">
+              Continue with Email
+            </h2>
+            <p className="text-sm text-[#786f7c]">
+              {sentTo
+                ? `Enter the six-digit code sent to ${sentTo}.`
+                : "Enter your email to get a six-digit sign-in code."}
+            </p>
+
+            {sentTo ? (
+              <Field
+                key="code"
+                label="Sign-in code"
+                placeholder="Six-digit code"
+                value={emailCode}
+                onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              />
+            ) : (
+              <Field
+                key="email"
+                label="Email address"
+                type="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            )}
+
+            {emailCodeError && (
+              <p role="alert" className="text-sm text-red-600">{emailCodeError}</p>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={emailCodeBusy}
+                onClick={() => {
+                  setEmailCodeOpen(false);
+                  setSentTo("");
+                  setEmailCode("");
+                  setEmailCodeError("");
+                }}
+                className="rounded-full px-4 py-2 text-sm font-semibold text-[#7c3aed]"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                disabled={emailCodeBusy || (sentTo && emailCode.length !== 6)}
+                className="rounded-full bg-gradient-to-r from-[#7c3aed] to-[#f472b6] px-5 py-2 text-sm font-bold text-white disabled:opacity-60"
+              >
+                {emailCodeBusy ? "Please wait…" : sentTo ? "Verify & sign in" : "Send code"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {supportOpen && (
         <div
