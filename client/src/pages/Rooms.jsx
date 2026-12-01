@@ -19,6 +19,18 @@ export default function Rooms() {
     const [summary, setSummary] = useState("");
     const [generating, setGenerating] = useState(false);
     const [activeTab, setActiveTab] = useState("tasks");
+    const [members, setMembers] = useState(null);
+    const [membersError, setMembersError] = useState("");
+    const [membersVersion, setMembersVersion] = useState(0);
+    const [changingRole, setChangingRole] = useState(false);
+    const [copyFeedback, setCopyFeedback] = useState(null);
+
+    const taskColumns = [
+        { status: "todo", label: "Todo" },
+        { status: "doing", label: "Doing" },
+        { status: "done", label: "Done" },
+    ];
+    const selectedRoomId = selectedRoom?._id;
 
     useEffect(() => {
         if (!getToken()) navigate("/login");
@@ -79,6 +91,38 @@ export default function Rooms() {
         return () => socket.disconnect();
     }, [])
 
+    useEffect(() => {
+        if (activeTab !== "members" || !selectedRoomId) return;
+
+        const controller = new AbortController();
+        setMembers(null);
+        setMembersError("");
+
+        async function loadMembers() {
+            try {
+                const response = await fetch(
+                    `${API}/api/rooms/${selectedRoomId}/members`,
+                    {
+                        headers: { Authorization: `Bearer ${getToken()}` },
+                        signal: controller.signal,
+                    },
+                );
+
+                if (!response.ok) throw new Error("Could not load room members.");
+                const data = await response.json();
+
+                if (!controller.signal.aborted) setMembers(data);
+            } catch {
+                if (!controller.signal.aborted) {
+                    setMembersError("Could not load room members.");
+                }
+            }
+        }
+
+        loadMembers();
+        return () => controller.abort();
+    }, [activeTab, selectedRoomId, membersVersion]);
+
     function logout() {
         clearToken();
         navigate("/login");
@@ -128,6 +172,38 @@ export default function Rooms() {
                     alert(room.message || "Could not join");
                 }
             });
+    }
+
+    async function changeMemberRole(member) {
+        if (!selectedRoomId || changingRole) return;
+
+        const role = member.role === "admin" ? "member" : "admin";
+        setChangingRole(true);
+
+        try {
+            const response = await fetch(
+                `${API}/api/rooms/${selectedRoomId}/members/${member._id}/role`,
+                {
+                    method: "PATCH",
+                    headers: {
+                        Authorization: `Bearer ${getToken()}`,
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({ role }),
+                },
+            );
+
+            if (!response.ok) {
+                const data = await response.json().catch(() => null);
+                throw new Error(data?.message || "Could not change member role.");
+            }
+
+            setMembersVersion((version) => version + 1);
+        } catch (error) {
+            alert(error.message);
+        } finally {
+            setChangingRole(false);
+        }
     }
 
     function openRoom(room) {
@@ -246,12 +322,6 @@ export default function Rooms() {
             .finally(() => setGenerating(false));
     }
 
-    const taskColumns = [
-        { status: "todo", label: "Todo" },
-        { status: "doing", label: "Doing" },
-        { status: "done", label: "Done" },
-    ];
-
     return (
         <div className="flex h-screen flex-col bg-[#f1eef8] text-[#1a1023]">
             {/* top bar */}
@@ -334,16 +404,39 @@ export default function Rooms() {
                                     </p>
                                 </div>
 
-                                <div className="rounded-xl bg-[#eee9ff] px-3 py-2">
-                                    <p className="text-xs text-[#746d7d]">Join code</p>
-                                    <p className="font-mono text-sm font-bold text-[#5b3fc1]">
-                                        {selectedRoom.joinCode}
-                                    </p>
+                                <div className="flex items-center gap-3 rounded-xl bg-[#eee9ff] px-3 py-2">
+                                    <div>
+                                        <p className="text-xs text-[#746d7d]">Join code</p>
+                                        <p className="font-mono text-sm font-bold text-[#5b3fc1]">
+                                            {selectedRoom.joinCode}
+                                        </p>
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            const { _id, joinCode } = selectedRoom;
+
+                                            try {
+                                                await navigator.clipboard.writeText(joinCode);
+                                                setCopyFeedback({ roomId: _id, message: "Copied!" });
+                                            } catch {
+                                                setCopyFeedback({ roomId: _id, message: "Copy failed" });
+                                            }
+                                        }}
+                                        className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-[#5b3fc1] hover:bg-[#faf9fd]"
+                                    >
+                                        <span aria-live="polite">
+                                            {copyFeedback?.roomId === selectedRoom._id
+                                                ? copyFeedback.message
+                                                : "Copy"}
+                                        </span>
+                                    </button>
                                 </div>
                             </header>
 
                             <div role="group" aria-label="Room views" className="mb-4 flex gap-5 border-b border-[#e7e1ed]">
-                                {["tasks", "notes"].map((tab) => (
+                                {["tasks", "notes", "members"].map((tab) => (
                                     <button
                                         key={tab}
                                         type="button"
@@ -416,6 +509,45 @@ export default function Rooms() {
                                     ))}
                                 </div>
                             </div>
+                            {activeTab === "members" && (
+                                <section className="rounded-2xl border border-[#e4dff0] bg-white p-5">
+                                    <h3 className="font-bold text-[#261b36]">Room members</h3>
+                                    {membersError ? (
+                                        <p role="alert" className="mt-3 text-sm text-red-600">{membersError}</p>
+                                    ) : members === null ? (
+                                        <p role="status" className="mt-3 text-sm text-[#746d7d]">Loading members…</p>
+                                    ) : members.length === 0 ? (
+                                        <p className="mt-3 text-sm text-[#746d7d]">No members found.</p>
+                                    ) : (
+                                        <ul className="mt-3 divide-y divide-[#e7e1ed]">
+                                            {members.map((member) => (
+                                                <li key={member._id} className="flex items-center justify-between gap-3 py-3">
+                                                    <span className="min-w-0 break-words text-sm font-semibold">
+                                                        {member.name}
+                                                        {member.isYou && (
+                                                            <span className="ml-2 text-xs font-normal text-[#746d7d]">(You)</span>
+                                                        )}
+                                                    </span>
+                                                    <span className="rounded-full bg-[#eee9ff] px-3 py-1 text-xs font-bold capitalize text-[#5b3fc1]">
+                                                        {member.role}
+                                                        {members.some((person) => person.isYou && person.role === "owner") &&
+                                                            member.role !== "owner" && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={changingRole}
+                                                                    onClick={() => changeMemberRole(member)}
+                                                                    className="rounded-lg border border-[#e7e1ed] px-3 py-1.5 text-xs font-semibold text-[#5b3fc1] hover:bg-[#eee9ff] disabled:opacity-50"
+                                                                >
+                                                                    {member.role === "admin" ? "Demote to member" : "Promote to admin"}
+                                                                </button>
+                                                            )}
+                                                    </span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </section>
+                            )}
                             <div hidden={activeTab !== "notes"} className="mt-6 rounded-2xl border border-[#e4dff0] bg-white p-5">
                                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                                     <p className="text-xs font-bold uppercase tracking-widest text-[#918796]">Shared notes</p>
