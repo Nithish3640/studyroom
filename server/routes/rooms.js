@@ -118,4 +118,40 @@ router.patch("/:roomId/members/:userId/role", protect, async (req, res) => {
   }
 });
 
+router.get("/:roomId/members", protect, async (req, res) => {
+  const { roomId } = req.params;
+
+  if (!/^[a-f\d]{24}$/i.test(roomId)) {
+    return res.status(400).json({ message: "Invalid room ID" });
+  }
+
+  try {
+    const room = await Room.findOne({ _id: roomId, members: req.userId })
+      .select("owner admins members")
+      .populate("members", "name");
+
+    if (!room) {
+      return res.status(404).json({ message: "Room not found" });
+    }
+
+    const ownerId = String(room.owner);
+    const adminIds = new Set((room.admins ?? []).map(String));
+
+    const members = room.members.map((member) => {
+      const id = String(member._id);
+      let role = "member";
+
+      if (id === ownerId) role = "owner";
+      else if (adminIds.has(id)) role = "admin";
+
+      return { _id: member._id, name: member.name, role };
+    });
+
+    return res.json(members);
+  } catch (error) {
+    console.error("List room members error:", error.message);
+    return res.status(500).json({ message: "Could not load room members" });
+  }
+});
+
 export default router;
